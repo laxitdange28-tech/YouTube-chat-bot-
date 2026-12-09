@@ -1,0 +1,11 @@
+fastapi
+uvicorn[standard]
+python-dotenv
+youtube-transcript-api
+langchain
+langchain-classic
+langchain-community
+langchain-text-splitters
+langchain-mistralai
+langchain-groq
+faiss-cpu
