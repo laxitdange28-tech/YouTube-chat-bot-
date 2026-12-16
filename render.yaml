@@ -12,7 +12,7 @@ services:
         sync: false
       - key: GROQ_API_KEY
         sync: false
-      - key: TRANSCRIPT_PROXY_URL
+      - key: TRANSCRIPT_API_KEY
         sync: false
       - key: FRONTEND_ORIGINS
         value: https://tubemind-frontend.onrender.com

@@ -28,7 +28,7 @@ GROQ_API_KEY=your_groq_key
 Get keys from the Mistral and Groq developer dashboards. Keep `.env` private; never share it or commit it to Git.
 
 ## Deploying to Render
-Render's cloud IP may be blocked by YouTube when fetching captions. To enable transcript fetching in production, configure a residential or rotating proxy provider and add its proxy URL as `TRANSCRIPT_PROXY_URL` in the Render service's Environment settings. Include the scheme and credentials supplied by your provider, for example `http://username:password@proxy-host:port`. Keep the URL private. The app uses it only for YouTube transcript requests. Without this setting, some videos may fail with a clear server-blocked message. A proxy can also be blocked by YouTube, depending on its IP pool.
+The backend gets captions through FetchTranscript's hosted API so it does not fetch YouTube directly from Render's blocked cloud IP. Create a free account, copy its API key, then add it as `TRANSCRIPT_API_KEY` in the Render backend Environment settings. Keep the key private. The free tier is limited to 100 calls per month; after it runs out, the app reports that the monthly credits are used up.
 
 The Render blueprint creates two services: `tubemind` (FastAPI backend) and `tubemind-frontend` (static frontend). Set `API_BASE_URL` on the frontend to the backend's public URL, such as `https://tubemind.onrender.com`. Set `FRONTEND_ORIGINS` on the backend to the frontend's public URL, such as `https://tubemind-frontend.onrender.com` (no trailing slash). The frontend build embeds the backend URL, and FastAPI CORS allows requests from the configured frontend origin. Set both URLs after the first deploy if Render assigns different names/URLs, then redeploy both services.
 

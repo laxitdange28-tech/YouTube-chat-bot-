@@ -1,6 +1,8 @@
 fastapi
 uvicorn[standard]
 python-dotenv
+requests
+rich
 youtube-transcript-api>=1.2.6,<2
 langchain
 langchain-classic

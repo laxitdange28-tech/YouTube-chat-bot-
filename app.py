@@ -5,11 +5,10 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from pathlib import Path
 import os
+import re
+import requests
 
 from dotenv import load_dotenv
-from youtube_transcript_api import YouTubeTranscriptApi, TranscriptsDisabled, NoTranscriptFound
-from youtube_transcript_api._errors import IpBlocked, RequestBlocked
-from youtube_transcript_api.proxies import GenericProxyConfig
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain.chat_models import init_chat_model
 from langchain_mistralai import MistralAIEmbeddings
@@ -46,16 +45,48 @@ def home():
 
 @app.post("/api/ask")
 def ask(req: AskRequest):
-    video_id = req.video_id.strip().split("v=")[-1].split("&")[0]
+    raw_video_id = req.video_id.strip()
+    match = re.search(r"(?:youtu\.be/|youtube\.com/(?:watch\?.*?v=|embed/|shorts/))([\w-]{11})", raw_video_id)
+    video_id = match.group(1) if match else raw_video_id
     if not video_id or not req.question.strip():
         raise HTTPException(400, "Video ID and question are required.")
+    if not re.fullmatch(r"[\w-]{11}", video_id):
+        raise HTTPException(400, "Enter a valid YouTube video URL or 11-character video ID.")
     try:
-        proxy_url = os.getenv("TRANSCRIPT_PROXY_URL", "").strip()
-        proxy_config = GenericProxyConfig(http_url=proxy_url, https_url=proxy_url) if proxy_url else None
-        transcript_list = YouTubeTranscriptApi(proxy_config=proxy_config).fetch(
-            video_id, languages=["hi", "en", "fr", "es"]
+        transcript_api_key = os.getenv("TRANSCRIPT_API_KEY", "").strip()
+        if not transcript_api_key:
+            raise HTTPException(
+                503,
+                "Transcript API key is not configured. Add TRANSCRIPT_API_KEY to the Render backend Environment settings.",
+            )
+        transcript_response = requests.get(
+            f"https://api.fetchtranscript.com/v1/transcripts/{video_id}",
+            params={"format": "text"},
+            headers={"Authorization": f"Bearer {transcript_api_key}"},
+            timeout=30,
         )
-        transcript = " ".join(chunk.text for chunk in transcript_list)
+        if transcript_response.status_code in (401, 403):
+            raise HTTPException(502, "Transcript API rejected its key. Check TRANSCRIPT_API_KEY in Render.")
+        if transcript_response.status_code == 404:
+            raise HTTPException(422, "No captions are available for this video.")
+        if transcript_response.status_code == 402:
+            raise HTTPException(429, "Transcript API free credits are used up. Try again after the monthly reset.")
+        if transcript_response.status_code == 429:
+            raise HTTPException(429, "Transcript API rate limit reached. Please wait and try again.")
+        if transcript_response.status_code == 503:
+            raise HTTPException(503, "Transcript service is temporarily unavailable. Please try again shortly.")
+        transcript_response.raise_for_status()
+        try:
+            payload = transcript_response.json()
+        except requests.exceptions.JSONDecodeError as exc:
+            raise HTTPException(502, "Transcript service returned an invalid response.") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(502, "Transcript service returned an unexpected response.")
+        transcript = payload.get("text", "")
+        if not transcript and isinstance(payload.get("segments"), list):
+            transcript = " ".join(segment.get("text", "") for segment in payload["segments"])
+        if not isinstance(transcript, str) or not transcript.strip():
+            raise HTTPException(422, "The transcript is empty or unavailable for this video.")
         chunks = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200).create_documents([transcript])
         if not chunks:
             raise HTTPException(422, "The transcript is empty.")
@@ -72,15 +103,12 @@ def ask(req: AskRequest):
         chain = RunnableParallel({"context": retriever | RunnableLambda(format_docs), "question": RunnablePassthrough()}) | prompt | llm | StrOutputParser()
         answer = chain.invoke(req.question.strip())
         return {"answer": answer, "video_id": video_id}
-    except (TranscriptsDisabled, NoTranscriptFound):
-        raise HTTPException(422, "No captions are available for this video in the selected languages.")
-    except (IpBlocked, RequestBlocked):
-        raise HTTPException(
-            503,
-            "YouTube blocked transcript requests from this server. Configure a residential or rotating proxy with the TRANSCRIPT_PROXY_URL environment variable, then redeploy."
-        )
     except HTTPException:
         raise
+    except requests.exceptions.Timeout as exc:
+        raise HTTPException(504, "Transcript service took too long to respond. Please try again.") from exc
+    except requests.exceptions.RequestException as exc:
+        raise HTTPException(502, "Could not connect to the transcript service. Please try again shortly.") from exc
     except Exception as exc:
         message = str(exc)
         if "API_KEY" in message.upper() or "api key" in message.lower():
