@@ -12,3 +12,15 @@ services:
         sync: false
       - key: GROQ_API_KEY
         sync: false
+      - key: TRANSCRIPT_PROXY_URL
+        sync: false
+      - key: FRONTEND_ORIGINS
+        value: https://tubemind-frontend.onrender.com
+  - type: web
+    name: tubemind-frontend
+    runtime: static
+    buildCommand: python build_frontend.py
+    staticPublishPath: ./static/dist
+    envVars:
+      - key: API_BASE_URL
+        value: https://tubemind.onrender.com

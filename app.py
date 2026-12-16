@@ -1,4 +1,5 @@
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -7,6 +8,8 @@ import os
 
 from dotenv import load_dotenv
 from youtube_transcript_api import YouTubeTranscriptApi, TranscriptsDisabled, NoTranscriptFound
+from youtube_transcript_api._errors import IpBlocked, RequestBlocked
+from youtube_transcript_api.proxies import GenericProxyConfig
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain.chat_models import init_chat_model
 from langchain_mistralai import MistralAIEmbeddings
@@ -18,6 +21,18 @@ from langchain_core.output_parsers import StrOutputParser
 
 load_dotenv()
 app = FastAPI(title="TubeMind")
+allowed_origins = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv("FRONTEND_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000").split(",")
+    if origin.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type"],
+)
 BASE = Path(__file__).parent
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 
@@ -35,7 +50,11 @@ def ask(req: AskRequest):
     if not video_id or not req.question.strip():
         raise HTTPException(400, "Video ID and question are required.")
     try:
-        transcript_list = YouTubeTranscriptApi().fetch(video_id, languages=["hi", "en", "fr", "es"])
+        proxy_url = os.getenv("TRANSCRIPT_PROXY_URL", "").strip()
+        proxy_config = GenericProxyConfig(http_url=proxy_url, https_url=proxy_url) if proxy_url else None
+        transcript_list = YouTubeTranscriptApi(proxy_config=proxy_config).fetch(
+            video_id, languages=["hi", "en", "fr", "es"]
+        )
         transcript = " ".join(chunk.text for chunk in transcript_list)
         chunks = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200).create_documents([transcript])
         if not chunks:
@@ -55,6 +74,11 @@ def ask(req: AskRequest):
         return {"answer": answer, "video_id": video_id}
     except (TranscriptsDisabled, NoTranscriptFound):
         raise HTTPException(422, "No captions are available for this video in the selected languages.")
+    except (IpBlocked, RequestBlocked):
+        raise HTTPException(
+            503,
+            "YouTube blocked transcript requests from this server. Configure a residential or rotating proxy with the TRANSCRIPT_PROXY_URL environment variable, then redeploy."
+        )
     except HTTPException:
         raise
     except Exception as exc:
