@@ -4,6 +4,7 @@ python-dotenv
 requests
 rich
 youtube-transcript-api>=1.2.6,<2
+tokenizers==0.23.3
 langchain
 langchain-classic
 langchain-community
