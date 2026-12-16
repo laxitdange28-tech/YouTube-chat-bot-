@@ -7,6 +7,7 @@ from pathlib import Path
 import os
 import re
 import time
+import logging
 import requests
 
 from dotenv import load_dotenv
@@ -20,6 +21,7 @@ from langchain_core.runnables import RunnableParallel, RunnablePassthrough, Runn
 from langchain_core.output_parsers import StrOutputParser
 
 load_dotenv()
+logger = logging.getLogger(__name__)
 app = FastAPI(title="TubeMind")
 allowed_origins = [
     origin.strip().rstrip("/")
@@ -102,8 +104,15 @@ def ask(req: AskRequest):
         chunks = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200).create_documents([transcript])
         if not chunks:
             raise HTTPException(422, "The transcript is empty.")
-        embeddings = MistralAIEmbeddings(model="mistral-embed")
-        vector_store = FAISS.from_documents(chunks, embeddings)
+        try:
+            embeddings = MistralAIEmbeddings(model="mistral-embed")
+            vector_store = FAISS.from_documents(chunks, embeddings)
+        except Exception as exc:
+            logger.exception("Mistral embeddings request failed")
+            raise HTTPException(
+                502,
+                "Mistral embeddings connection failed. Check MISTRAL_API_KEY and the Mistral service status, then retry.",
+            ) from exc
         base_retriever = vector_store.as_retriever(search_type="similarity", search_kwargs={"k": 4})
         llm = init_chat_model("groq:openai/gpt-oss-20b")
         retriever = MultiQueryRetriever.from_llm(retriever=base_retriever, llm=llm)
@@ -113,7 +122,14 @@ def ask(req: AskRequest):
         )
         format_docs = lambda docs: "\n\n".join(doc.page_content for doc in docs)
         chain = RunnableParallel({"context": retriever | RunnableLambda(format_docs), "question": RunnablePassthrough()}) | prompt | llm | StrOutputParser()
-        answer = chain.invoke(req.question.strip())
+        try:
+            answer = chain.invoke(req.question.strip())
+        except Exception as exc:
+            logger.exception("Groq chat request failed")
+            raise HTTPException(
+                502,
+                "Groq chat connection failed. Check GROQ_API_KEY and the Groq service status, then retry.",
+            ) from exc
         return {"answer": answer, "video_id": video_id}
     except HTTPException:
         raise
