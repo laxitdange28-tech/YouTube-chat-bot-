@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from pathlib import Path
 import os
 import re
+import time
 import requests
 
 from dotenv import load_dotenv
@@ -59,12 +60,20 @@ def ask(req: AskRequest):
                 503,
                 "Transcript API key is not configured. Add TRANSCRIPT_API_KEY to the Render backend Environment settings.",
             )
-        transcript_response = requests.get(
-            f"https://api.fetchtranscript.com/v1/transcripts/{video_id}",
-            params={"format": "text"},
-            headers={"Authorization": f"Bearer {transcript_api_key}"},
-            timeout=30,
-        )
+        transcript_url = f"https://api.fetchtranscript.com/v1/transcripts/{video_id}"
+        request_headers = {"Authorization": f"Bearer {transcript_api_key}"}
+        transcript_response = None
+        for attempt, retry_delay in enumerate((0, 1, 2, 4)):
+            if retry_delay:
+                time.sleep(retry_delay)
+            transcript_response = requests.get(
+                transcript_url,
+                params={"format": "text"},
+                headers=request_headers,
+                timeout=30,
+            )
+            if transcript_response.status_code != 503 or attempt == 3:
+                break
         if transcript_response.status_code in (401, 403):
             raise HTTPException(502, "Transcript API rejected its key. Check TRANSCRIPT_API_KEY in Render.")
         if transcript_response.status_code == 404:
@@ -74,7 +83,10 @@ def ask(req: AskRequest):
         if transcript_response.status_code == 429:
             raise HTTPException(429, "Transcript API rate limit reached. Please wait and try again.")
         if transcript_response.status_code == 503:
-            raise HTTPException(503, "Transcript service is temporarily unavailable. Please try again shortly.")
+            raise HTTPException(
+                503,
+                "Transcript provider is still unavailable after retries. Please try again in a few minutes.",
+            )
         transcript_response.raise_for_status()
         try:
             payload = transcript_response.json()
