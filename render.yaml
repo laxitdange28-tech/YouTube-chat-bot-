@@ -15,7 +15,7 @@ services:
       - key: TRANSCRIPT_API_KEY
         sync: false
       - key: FRONTEND_ORIGINS
-        value: https://tubemind-frontend.onrender.com
+        value: https://tubemind-frontend-iq4z.onrender.com
   - type: web
     name: tubemind-frontend
     runtime: static
@@ -23,4 +23,4 @@ services:
     staticPublishPath: ./static/dist
     envVars:
       - key: API_BASE_URL
-        value: https://tubemind.onrender.com
+        value: https://tubemind-c47y.onrender.com
